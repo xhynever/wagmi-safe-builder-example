@@ -3,7 +3,7 @@ import { cn } from "@/utils/classNames";
 
 interface OutcomeButtonsProps {
   outcomes: string[];
-  outcomePrices: string[];
+  outcomePrices: number[];
   tokenIds: string[];
   isClosed: boolean;
   negRisk: boolean;
@@ -31,9 +31,9 @@ export default function OutcomeButtons({
   return (
     <div className="flex gap-2 flex-wrap">
       {outcomes.map((outcome: string, idx: number) => {
-        const price = outcomePrices[idx] ? parseFloat(outcomePrices[idx]) : 0;
-        const priceInCents = convertPriceToCents(price);
         const tokenId = tokenIds[idx] || "";
+        const price = outcomePrices[idx] || 0;
+        const priceInCents = convertPriceToCents(price);
 
         return (
           <button

@@ -29,11 +29,11 @@ export default function MarketCard({
   const isClosed = market.closed;
 
   const outcomes = market.outcomes ? JSON.parse(market.outcomes) : [];
-  const outcomePrices = market.outcomePrices
-    ? JSON.parse(market.outcomePrices)
-    : [];
   const tokenIds = market.clobTokenIds ? JSON.parse(market.clobTokenIds) : [];
   const negRisk = market.negRisk || false;
+  const outcomePrices = tokenIds.map((tokenId: string) => {
+    return market.realtimePrices?.[tokenId]?.bidPrice || 0;
+  });
 
   return (
     <Card hover className="p-4">
