@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import useTradingClient from "@/hooks/useTradingClient";
+import { useTrading } from "@/providers/TradingProvider";
 import useHighVolumeMarkets from "@/hooks/useHighVolumeMarkets";
 
 import ErrorState from "@/components/shared/ErrorState";
@@ -11,7 +11,6 @@ import MarketCard from "@/components/Trading/Markets/MarketCard";
 import OrderPlacementModal from "@/components/Trading/OrderModal";
 
 export default function HighVolumeMarkets() {
-  const { clobClient, eoaAddress } = useTradingClient();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [selectedOutcome, setSelectedOutcome] = useState<{
     marketTitle: string;
@@ -20,6 +19,8 @@ export default function HighVolumeMarkets() {
     tokenId: string;
     negRisk: boolean;
   } | null>(null);
+
+  const { clobClient, eoaAddress } = useTrading();
 
   const { data: markets, isLoading, error } = useHighVolumeMarkets(10);
 

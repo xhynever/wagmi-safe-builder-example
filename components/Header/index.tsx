@@ -1,15 +1,14 @@
 "use client";
 
-import { useConnection, useDisconnect } from "wagmi";
 import { useState, useEffect, useCallback } from "react";
+import { useWallet } from "@/providers/WalletContext";
 
 import WalletInfo from "@/components/Header/WalletInfo";
 import ConnectButton from "@/components/Header/ConnectButton";
 
 export default function Header() {
   const [isConnectModalOpen, setIsConnectModalOpen] = useState(false);
-  const { address: eoaAddress } = useConnection();
-  const { disconnect } = useDisconnect();
+  const { eoaAddress, disconnect } = useWallet();
 
   useEffect(() => {
     if (eoaAddress) {

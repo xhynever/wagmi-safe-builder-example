@@ -21,14 +21,15 @@ This demo shows developers how to:
    - [New User Flow](#new-user-flow)
    - [Returning User Flow](#returning-user-flow)
 4. [Key Implementation Details](#key-implementation-details)
-   - [1. Wallet Connection (wagmi)](#1-wallet-connection-wagmi)
-   - [2. Builder Config with Remote Signing](#2-builder-config-with-remote-signing)
-   - [3. RelayClient Initialization](#3-relayclient-initialization)
-   - [4. Safe Deployment](#4-safe-deployment)
-   - [5. User API Credentials](#5-user-api-credentials)
-   - [6. Token Approvals](#6-token-approvals)
-   - [7. Authenticated ClobClient](#7-authenticated-clobclient)
-   - [8. Placing Orders](#8-placing-orders)
+   - [1. Wallet Connection & Abstraction](#1-wallet-connection--abstraction)
+   - [2. Provider Architecture](#2-provider-architecture)
+   - [3. Builder Config with Remote Signing](#3-builder-config-with-remote-signing)
+   - [4. RelayClient Initialization](#4-relayclient-initialization)
+   - [5. Safe Deployment](#5-safe-deployment)
+   - [6. User API Credentials](#6-user-api-credentials)
+   - [7. Token Approvals](#7-token-approvals)
+   - [8. Authenticated ClobClient](#8-authenticated-clobclient)
+   - [9. Placing Orders](#9-placing-orders)
 5. [Project Structure](#project-structure)
 6. [Environment Variables](#environment-variables)
 7. [Key Dependencies](#key-dependencies)
@@ -105,7 +106,7 @@ This application demonstrates two distinct user flows:
 
 1. User connects browser wallet (EOA)
 2. Initialize **RelayClient** with builder config
-3. Load (or derive) existing **User API Credentials** from localStorage
+3. Load (or derive) existing **User API Credentials**
 4. Verify Safe is deployed (skip deployment)
 5. Verify token approvals (skip if already approved)
 6. Initialize authenticated **ClobClient** with credentials + builder config
@@ -115,29 +116,94 @@ This application demonstrates two distinct user flows:
 
 ## Key Implementation Details
 
-### 1. Wallet Connection (wagmi)
+### 1. Wallet Connection & Abstraction
 
-**File**: `providers/WagmiProvider.tsx`
+**Files**: `providers/WagmiProvider.tsx`, `providers/WalletProvider.tsx`, `providers/WalletContext.tsx`
 
-Users connect via browser extension wallets using **wagmi**. This provides the EOA signer needed for all subsequent operations.
+Users connect via browser extension wallets using **wagmi v3**. The `WalletProvider` wraps wagmi and provides a clean abstraction layer that exposes both **ethers** (for Polymarket SDKs) and **viem** (for efficient blockchain reads) clients.
 
 ```typescript
-import { WagmiProvider, createConfig } from "wagmi";
-import { polygon } from "wagmi/chains";
+// providers/WalletProvider.tsx - Abstraction over wagmi
+import { useConnection, useWalletClient, useConnect, useDisconnect } from "wagmi";
 
-const config = createConfig({
-  chains: [polygon],
-  // ... transport, connectors
-});
+// Creates both viem and ethers clients automatically
+export function WalletProvider({ children }) {
+  const { address: eoaAddress, isConnected } = useConnection();
+  const { data: wagmiWalletClient } = useWalletClient();
 
-// Usage in components:
-const { address: eoaAddress } = useConnection();
-const { data: walletClient } = useWalletClient();
+  // Convert wagmi's viem client to ethers signer (for Polymarket SDKs)
+  const ethersSigner = useMemo(() => {
+    if (!wagmiWalletClient) return null;
+    const provider = new providers.Web3Provider(wagmiWalletClient);
+    return provider.getSigner();
+  }, [wagmiWalletClient]);
+
+  // Expose via context
+  return <WalletContext.Provider value={{
+    eoaAddress,
+    walletClient: wagmiWalletClient,
+    ethersSigner,
+    publicClient,
+    connect,
+    disconnect,
+    isConnected
+  }}>{children}</WalletContext.Provider>;
+}
+
+// Usage in components - single clean hook:
+const { eoaAddress, ethersSigner, publicClient } = useWallet();
 ```
+
+**Why this pattern?**
+
+- **Single source of truth**: All wallet state accessed via `useWallet()`
+- **Both client types**: Ethers for Polymarket SDKs, viem for efficient reads
+- **Clean abstraction**: Components never import wagmi hooks directly
+- **Easy to swap**: Want to switch from wagmi? Just update WalletProvider
 
 ---
 
-### 2. Builder Config with Remote Signing
+### 2. Provider Architecture
+
+**File**: `providers/index.tsx`
+
+The application uses a layered provider architecture for clean separation of concerns:
+
+```typescript
+export default function Providers({ children }) {
+  return (
+    <WagmiProvider>           {/* Wagmi v3 configuration */}
+      <QueryProvider>         {/* React Query (required by wagmi hooks) */}
+        <WalletProvider>      {/* Wallet abstraction (ethers + viem) */}
+          <TradingProvider>   {/* Trading session & clients */}
+            {children}
+          </TradingProvider>
+        </WalletProvider>
+      </QueryProvider>
+    </WagmiProvider>
+  );
+}
+```
+
+**Provider Responsibilities:**
+
+| Provider          | Purpose                                   | Exports             |
+| ----------------- | ----------------------------------------- | ------------------- |
+| `WagmiProvider`   | Wagmi v3 config (chains, connectors)      | -                   |
+| `QueryProvider`   | React Query setup (wagmi depends on this) | -                   |
+| `WalletProvider`  | Wallet state + client creation            | `useWallet()` hook  |
+| `TradingProvider` | Trading session, clob/relay clients       | `useTrading()` hook |
+
+**Key Benefits:**
+
+- **Centralized state**: `useWallet()` and `useTrading()` hooks provide everything
+- **No prop drilling**: State accessible anywhere in component tree
+- **Clean separation**: Each provider has a single responsibility
+- **Type-safe**: Full TypeScript support with proper context types
+
+---
+
+### 3. Builder Config with Remote Signing
 
 **File**: `app/api/polymarket/sign/route.ts`
 
@@ -185,7 +251,7 @@ export async function POST(request: NextRequest) {
 
 ---
 
-### 3. RelayClient Initialization
+### 4. RelayClient Initialization
 
 **File**: `hooks/useRelayClient.ts`
 
@@ -194,34 +260,46 @@ The **RelayClient** is initialized with the user's EOA signer and builder config
 ```typescript
 import { RelayClient } from "@polymarket/builder-relayer-client";
 import { BuilderConfig } from "@polymarket/builder-signing-sdk";
+import { useWallet } from "@/providers/WalletContext";
 
-const builderConfig = new BuilderConfig({
-  remoteBuilderConfig: {
-    url: "/api/polymarket/sign", // Your remote signing endpoint
-  },
-});
+export default function useRelayClient() {
+  const { ethersSigner, eoaAddress } = useWallet();
 
-const provider = new providers.Web3Provider(walletClient);
-const signer = provider.getSigner();
+  const initializeRelayClient = async () => {
+    if (!ethersSigner || !eoaAddress) {
+      throw new Error("Wallet not connected");
+    }
 
-const relayClient = new RelayClient(
-  "https://relayer-v2.polymarket.com/",
-  137, // Polygon chain ID
-  signer,
-  builderConfig
-);
+    const builderConfig = new BuilderConfig({
+      remoteBuilderConfig: {
+        url: "/api/polymarket/sign", // Your remote signing endpoint
+      },
+    });
+
+    const relayClient = new RelayClient(
+      RELAYER_URL,
+      137, // Polygon chain ID
+      ethersSigner, // From WalletProvider context
+      builderConfig
+    );
+
+    return relayClient;
+  };
+
+  return { initializeRelayClient };
+}
 ```
 
 **Key Points:**
 
-- Requires user's EOA signer (from wagmi)
-- Requires builder's config for authentication
+- Uses `ethersSigner` from `WalletProvider`
+- Builder config for authentication
 - Used for Safe deployment and approvals
 - Persisted throughout trading session
 
 ---
 
-### 4. Safe Deployment
+### 5. Safe Deployment
 
 **File**: `hooks/useSafeDeployment.ts`
 
@@ -255,7 +333,7 @@ if (!deployed) {
 
 ---
 
-### 5. User API Credentials
+### 6. User API Credentials
 
 **File**: `hooks/useUserApiCredentials.ts`
 
@@ -292,8 +370,6 @@ try {
 
 **Important:**
 
-**Important:**
-
 Credentials alone are not enough to place new orders. However, they can be used to view orders and to cancel limit orders. Storing the user's credentials in localStorage is **not recommended for production** due to XSS vulnerability risks. This demo prioritizes simplicity over security—in production, use secure httpOnly cookies or server-side session management instead.
 
 **Why temporary client?**
@@ -303,7 +379,7 @@ Credentials alone are not enough to place new orders. However, they can be used 
 
 ---
 
-### 6. Token Approvals
+### 7. Token Approvals
 
 **Files**: `hooks/useTokenApprovals.ts`, `utils/approvals.ts`
 
@@ -353,28 +429,32 @@ if (approvalStatus.allApproved) {
 
 #### Approval Transaction Structure
 
-Each approval transaction is a `SafeTransaction`:
+Each approval transaction is a `SafeTransaction` using **viem's** `encodeFunctionData`:
 
 ```typescript
+import { encodeFunctionData, erc20Abi } from "viem";
+
 // ERC-20 approval (USDC.e)
 {
-  to: '0x2791Bca1f2de4661ED88A30C99A7a9449Aa84174', // USDC.e address
+  to: USDC_E_CONTRACT_ADDRESS,
   operation: OperationType.Call,
-  data: erc20Interface.encodeFunctionData('approve', [
-    spenderAddress,
-    MAX_UINT256 // Unlimited approval
-  ]),
+  data: encodeFunctionData({
+    abi: erc20Abi,
+    functionName: 'approve',
+    args: [spenderAddress as `0x${string}`, BigInt(MAX_UINT256)]
+  }),
   value: '0'
 }
 
 // ERC-1155 approval (outcome tokens)
 {
-  to: '0x4d97dcd97ec945f40cf65f87097ace5ea0476045', // CTF Contract address
+  to: CTF_CONTRACT_ADDRESS,
   operation: OperationType.Call,
-  data: erc1155Interface.encodeFunctionData('setApprovalForAll', [
-    operatorAddress,
-    true // Enable operator
-  ]),
+  data: encodeFunctionData({
+    abi: erc1155Abi,
+    functionName: 'setApprovalForAll',
+    args: [operatorAddress as `0x${string}`, true]
+  }),
   value: '0'
 }
 ```
@@ -430,7 +510,7 @@ const isApprovedForAll = await publicClient.readContract({
 
 ---
 
-### 7. Authenticated ClobClient
+### 8. Authenticated ClobClient
 
 **File**: `hooks/useClobClient.ts`
 
@@ -439,39 +519,70 @@ After obtaining User API Credentials, create the authenticated **ClobClient** wi
 ```typescript
 import { ClobClient } from "@polymarket/clob-client";
 import { BuilderConfig } from "@polymarket/builder-signing-sdk";
+import { useWallet } from "@/providers/WalletContext";
+import useSafeDeployment from "@/hooks/useSafeDeployment";
 
-const builderConfig = new BuilderConfig({
-  remoteBuilderConfig: {
-    url: "/api/polymarket/sign",
-  },
-});
+export default function useClobClient(
+  tradingSession: TradingSession | null,
+  isTradingSessionComplete: boolean | undefined
+) {
+  // Get ethers signer from WalletProvider
+  const { eoaAddress, ethersSigner } = useWallet();
+  const { derivedSafeAddressFromEoa } = useSafeDeployment();
 
-const clobClient = new ClobClient(
-  "https://clob.polymarket.com",
-  137, // Polygon chain ID
-  signer,
-  userApiCredentials, // { key, secret, passphrase }
-  2, // signatureType = 2 for browser wallets (MetaMask, Rabby, etc.)
-  safeAddress, // funder address from step 4
-  undefined, // mandatory placeholder
-  false,
-  builderConfig // Builder order attribution
-);
+  const clobClient = useMemo(() => {
+    if (
+      !ethersSigner ||
+      !eoaAddress ||
+      !derivedSafeAddressFromEoa ||
+      !isTradingSessionComplete ||
+      !tradingSession?.apiCredentials
+    ) {
+      return null;
+    }
+
+    const builderConfig = new BuilderConfig({
+      remoteBuilderConfig: {
+        url: "/api/polymarket/sign",
+      },
+    });
+
+    return new ClobClient(
+      CLOB_API_URL,
+      137, // Polygon chain ID
+      ethersSigner, // From WalletProvider
+      tradingSession.apiCredentials, // { key, secret, passphrase }
+      2, // signatureType = 2 for Safe proxy funder
+      derivedSafeAddressFromEoa, // funder address
+      undefined, // mandatory placeholder
+      false,
+      builderConfig // Builder order attribution
+    );
+  }, [
+    eoaAddress,
+    ethersSigner,
+    derivedSafeAddressFromEoa,
+    isTradingSessionComplete,
+    tradingSession?.apiCredentials,
+  ]);
+
+  return { clobClient };
+}
 ```
 
 **Parameters Explained:**
 
-- **signer**: EOA signer from wagmi
-- **userApiCredentials**: Obtained from Step 5
-- **signatureType = 2**: Browser wallet signature type
-- **safeAddress**: The Safe that holds funds
+- **ethersSigner**: From `WalletProvider` context (automatic ethers conversion)
+- **userApiCredentials**: Obtained from trading session
+- **signatureType = 2**: For Safe proxy funder
+- **safeAddress**: The Safe address that holds funds
 - **builderConfig**: Enables order attribution
 
 **This is the persistent client used for all trading operations.**
 
 ---
 
-### 8. Placing Orders
+### 9. Placing Orders
 
 **File**: `hooks/useClobOrder.ts`
 
@@ -519,13 +630,22 @@ await clobClient.cancelOrder({ orderID: "order_id_here" });
 ### Core Implementation Files
 
 ```
-magic-safe-trader/
+polymarket-safe-trader/
 ├── app/
 │   ├── api/
 │   │   └── polymarket/
 │   │       └── sign/
 │   │           └── route.ts              # Remote signing endpoint
+│   ├── layout.tsx                        # Root layout with providers
 │   └── page.tsx                          # Main application UI
+│
+├── providers/
+│   ├── index.tsx                         # Provider composition/nesting
+│   ├── WagmiProvider.tsx                 # Wagmi v3 configuration
+│   ├── QueryProvider.tsx                 # React Query configuration
+│   ├── WalletContext.tsx                 # Wallet context definition
+│   ├── WalletProvider.tsx                # Wallet abstraction (ethers + viem)
+│   └── TradingProvider.tsx               # Trading state consolidation
 │
 ├── hooks/
 │   ├── useTradingSession.ts              # Session orchestration (main flow)
@@ -534,46 +654,78 @@ magic-safe-trader/
 │   ├── useUserApiCredentials.ts          # User API credential derivation
 │   ├── useTokenApprovals.ts              # Token approval management
 │   ├── useClobClient.ts                  # Authenticated CLOB client
-│   └── useClobOrder.ts                   # Order placement/cancellation
+│   ├── useClobOrder.ts                   # Order placement/cancellation
+│   ├── useUserPositions.ts               # Fetch user positions
+│   ├── useActiveOrders.ts                # Fetch active orders
+│   └── useHighVolumeMarkets.ts           # Fetch high volume markets
 │
-├── providers/
-│   ├── WagmiProvider.tsx                 # Wallet connection setup
-│   └── TradingClientProvider.tsx         # Context for clob/relay clients
+├── components/
+│   ├── Header/                           # Wallet connection UI
+│   ├── PolygonAssets/                    # Balance display
+│   ├── TradingSession/                   # Session initialization UI
+│   └── Trading/                          # Markets, Orders, Positions
 │
 ├── utils/
 │   ├── session.ts                        # Session persistence (localStorage)
-│   └── approvals.ts                      # Token approval utilities
+│   ├── approvals.ts                      # Token approval utilities
+│   └── redeem.ts                         # Position redemption
 │
 └── constants/
     ├── polymarket.ts                     # API URLs and constants
     └── tokens.ts                         # Token addresses
 ```
 
-### Key Hook: `useTradingSession.ts`
+### Key Providers & Hooks
 
-This is the **orchestrator** that manages the entire trading session lifecycle:
+#### **TradingProvider** - Main Trading Orchestrator
+
+**File**: `providers/TradingProvider.tsx`
+
+This provider consolidates all trading-related state and clients in one place:
 
 ```typescript
-// Coordinates:
-// 1. Initialize RelayClient with builder config
-// 2. Derive Safe address
-// 3. Check if Safe is deployed → deploy if needed
-// 4. Get User API Credentials → derive or create
-// 5. Check token approvals → approve if needed (batch)
-// 6. Save session to localStorage
-// 7. Initialize authenticated ClobClient
+export function useTrading() {
+  const ctx = useContext(TradingContext);
+  if (!ctx) throw new Error("useTrading must be used within TradingProvider");
+  return ctx;
+}
 
+// Internally coordinates:
+// - useTradingSession (session lifecycle)
+// - useClobClient (authenticated CLOB client)
+// - useSafeDeployment (Safe address derivation)
+// - All trading state management
+
+// Usage in components:
 const {
   tradingSession,
   currentStep,
+  sessionError,
+  isTradingSessionComplete,
   initializeTradingSession,
   endTradingSession,
+  clobClient,
   relayClient,
-  isTradingSessionComplete,
-} = useTradingSession();
+  eoaAddress,
+  safeAddress,
+} = useTrading();
 ```
 
-**Read this hook first** to understand the complete flow.
+#### **useTradingSession** - Session Lifecycle
+
+**File**: `hooks/useTradingSession.ts`
+
+Orchestrates the trading session initialization flow:
+
+1. Initialize RelayClient with builder config
+2. Derive Safe address from EOA
+3. Check if Safe is deployed → deploy if needed
+4. Get User API Credentials → derive or create
+5. Check token approvals → approve if needed (batch)
+6. Save session to localStorage
+7. Return session state for ClobClient initialization
+
+**Key Pattern**: Components use `useTrading()` instead of individual hooks. This provides a clean, consolidated API for all trading operations.
 
 ---
 
@@ -610,10 +762,34 @@ POLYMARKET_BUILDER_PASSPHRASE=your_builder_passphrase
 
 ## Architecture Diagram
 
+### Provider Stack
+
+```
+┌─────────────────────────────────────────┐
+│         WagmiProvider (v3)              │  ← Wallet connection config
+│  ┌───────────────────────────────────┐  │
+│  │       QueryProvider               │  │  ← React Query (for wagmi)
+│  │  ┌─────────────────────────────┐  │  │
+│  │  │     WalletProvider          │  │  │  ← Ethers + Viem clients
+│  │  │  ┌───────────────────────┐  │  │  │
+│  │  │  │  TradingProvider      │  │  │  │  ← Trading session & clients
+│  │  │  │                       │  │  │  │
+│  │  │  │   App Components      │  │  │  │
+│  │  │  └───────────────────────┘  │  │  │
+│  │  └─────────────────────────────┘  │  │
+│  └───────────────────────────────────┘  │
+└─────────────────────────────────────────┘
+```
+
+### Trading Session Flow
+
 ```
 User's Browser Wallet (EOA)
          ↓
-    [wagmi Connection]
+    [WalletProvider]
+    Creates: ethersSigner, publicClient
+         ↓
+    [TradingProvider]
          ↓
 ┌────────────────────────────────────────────────────┐
 │  Trading Session Initialization                     │
@@ -634,7 +810,7 @@ User's Browser Wallet (EOA)
 │  - User API Credentials                            │
 │  - Builder Config (remote signing)                 │
 │  - Safe address (funder)                           │
-│  - EOA signer                                      │
+│  - EOA signer (from WalletProvider)                │
 └────────────────────────────────────────────────────┘
          ↓
     Place Orders

@@ -1,6 +1,5 @@
-import { providers } from "ethers";
 import { useCallback, useMemo } from "react";
-import { useConnection, useWalletClient } from "wagmi";
+import { useWallet } from "@/providers/WalletContext";
 import { RelayClient } from "@polymarket/builder-relayer-client";
 import { deriveSafe } from "@polymarket/builder-relayer-client/dist/builder/derive";
 import { getContractConfig } from "@polymarket/builder-relayer-client/dist/config";
@@ -9,9 +8,8 @@ import { POLYGON_CHAIN_ID } from "@/constants/polymarket";
 // This hook is responsible for deploying the Safe wallet and offers two additional helper functions
 // to check if the Safe is already deployed and what the deterministic address is for the Safe
 
-export default function useSafeDeployment(eoaAddress?: string) {
-  const { data: walletClient } = useWalletClient();
-  const { isConnected } = useConnection();
+export default function useSafeDeployment() {
+  const { eoaAddress, isConnected, publicClient } = useWallet();
 
   // This function derives the Safe address from the EOA address
   const derivedSafeAddressFromEoa = useMemo(() => {
@@ -37,16 +35,17 @@ export default function useSafeDeployment(eoaAddress?: string) {
         console.warn("API check failed, falling back to RPC", err);
 
         // Fallback to RPC
-        if (walletClient) {
-          const provider = new providers.Web3Provider(walletClient as any);
-          const code = await provider.getCode(safeAddr);
-          return code !== "0x" && code.length > 2;
+        if (publicClient) {
+          const code = await publicClient.getBytecode({
+            address: safeAddr as `0x${string}`,
+          });
+          return code !== undefined && code !== "0x" && code.length > 2;
         }
 
         return false;
       }
     },
-    [walletClient]
+    [publicClient]
   );
 
   // This function deploys the Safe using the relayClient

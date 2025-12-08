@@ -1,9 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { createPublicClient, http, formatUnits } from "viem";
-import { polygon } from "viem/chains";
-import { USDC_E_CONTRACT_ADDRESS } from "@/constants/tokens";
-import { POLYGON_RPC_URL } from "@/constants/polymarket";
+import { useWallet } from "@/providers/WalletContext";
+
 import { QUERY_STALE_TIMES, QUERY_REFETCH_INTERVALS } from "@/constants/query";
+import { USDC_E_CONTRACT_ADDRESS } from "@/constants/tokens";
+import { formatUnits } from "viem";
 
 const ERC20_ABI = [
   {
@@ -15,12 +15,9 @@ const ERC20_ABI = [
   },
 ] as const;
 
-const publicClient = createPublicClient({
-  chain: polygon,
-  transport: http(POLYGON_RPC_URL),
-});
-
 export default function usePolygonBalances(address: string | null) {
+  const { publicClient } = useWallet();
+
   const {
     data: usdcBalance,
     isLoading,

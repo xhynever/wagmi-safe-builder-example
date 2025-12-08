@@ -7,7 +7,6 @@ import { injected } from "wagmi/connectors";
 import { polygon } from "wagmi/chains";
 import { http } from "viem";
 
-
 const config = createConfig({
   chains: [polygon],
   transports: {

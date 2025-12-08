@@ -1,6 +1,6 @@
-import { useConnection } from "wagmi";
+import { useWallet } from "@/providers/WalletContext";
+import { useTrading } from "@/providers/TradingProvider";
 import useAddressCopy from "@/hooks/useAddressCopy";
-import useSafeDeployment from "@/hooks/useSafeDeployment";
 
 import InfoTooltip from "@/components/shared/InfoTooltip";
 
@@ -12,8 +12,8 @@ export default function WalletInfo({
 }: {
   onDisconnect: () => void;
 }) {
-  const { address: eoaAddress } = useConnection();
-  const { derivedSafeAddressFromEoa } = useSafeDeployment(eoaAddress);
+  const { eoaAddress } = useWallet();
+  const { safeAddress: derivedSafeAddressFromEoa } = useTrading();
   const { copied: copiedSafe, copyAddress: copySafeAddress } = useAddressCopy(
     derivedSafeAddressFromEoa || null
   );

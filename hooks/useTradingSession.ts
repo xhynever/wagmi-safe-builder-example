@@ -1,5 +1,5 @@
-import { useConnection, useWalletClient } from "wagmi";
 import { useState, useCallback, useEffect } from "react";
+import { useWallet } from "@/providers/WalletContext";
 
 import useUserApiCredentials from "@/hooks/useUserApiCredentials";
 import useTokenApprovals from "@/hooks/useTokenApprovals";
@@ -26,14 +26,13 @@ export default function useTradingSession() {
   const [currentStep, setCurrentStep] = useState<SessionStep>("idle");
   const [sessionError, setSessionError] = useState<Error | null>(null);
 
-  const { data: walletClient } = useWalletClient();
-  const { address: eoaAddress } = useConnection();
+  const { eoaAddress, walletClient } = useWallet();
   const { createOrDeriveUserApiCredentials } = useUserApiCredentials();
   const { checkAllTokenApprovals, setAllTokenApprovals } = useTokenApprovals();
   const { derivedSafeAddressFromEoa, isSafeDeployed, deploySafe } =
-    useSafeDeployment(eoaAddress);
+    useSafeDeployment();
   const { relayClient, initializeRelayClient, clearRelayClient } =
-    useRelayClient(eoaAddress);
+    useRelayClient();
 
   // Step 0: Always check for an existing trading session when the wallet is connected using
   // a custom session object from localStorage to track the status of the user's trading session

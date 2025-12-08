@@ -1,10 +1,9 @@
-import type { PolymarketMarket } from "@/hooks/useHighVolumeMarkets";
-
 import Card from "@/components/shared/Card";
 import Badge from "@/components/shared/Badge";
 import StatDisplay from "@/components/shared/StatDisplay";
 import OutcomeButtons from "@/components/Trading/Markets/OutcomeButtons";
 
+import type { PolymarketMarket } from "@/hooks/useHighVolumeMarkets";
 import { formatVolume, formatLiquidity } from "@/utils/formatting";
 
 interface MarketCardProps {
