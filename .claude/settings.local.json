@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run build:*)",
+      "Bash(docker-compose:*)",
+      "Bash(docker system prune:*)"
+    ],
+    "deny": [],
+    "ask": []
+  }
+}

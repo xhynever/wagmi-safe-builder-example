@@ -13,7 +13,7 @@ export default function PolygonAssets() {
   const [isTransferModalOpen, setIsTransferModalOpen] = useState(false);
 
   const { eoaAddress } = useWallet();
-  const { derivedSafeAddressFromEoa } = useSafeDeployment(eoaAddress);
+  const { derivedSafeAddressFromEoa } = useSafeDeployment();
   const { formattedUsdcBalance, isLoading, isError } = usePolygonBalances(
     derivedSafeAddressFromEoa
   );
